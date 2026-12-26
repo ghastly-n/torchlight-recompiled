@@ -36,7 +36,7 @@ The commands are for Ubuntu and Debian; other distributions have the same packag
 **1. Install the tools**
 
 ```
-sudo apt install git curl unzip python3 clang llvm zlib1g-dev libsdl2-2.0-0 openjdk-25-jdk-headless
+sudo apt install git curl unzip python3 clang llvm zlib1g-dev libsdl2-2.0-0 mesa-utils openjdk-25-jdk-headless
 git clone https://github.com/ghastly-n/torchlight-recompiled && cd torchlight-recompiled
 ```
 
