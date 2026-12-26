@@ -107,7 +107,8 @@ This makes `Torchlight.app`.
   or changing resolution in full screen, makes the game restart itself, as the original does. The list
   includes your screen's native Retina sizes (for example 2560×1600 or 2880×1800) for the sharpest
   picture. At those sizes the menus scale up, so they stay readable.
-- **Vsync** follows the game's setting. Anti-aliasing (FSAA) has no effect, because the original Mac
+- **Vsync:** on a Mac it follows the game's setting. On Linux that setting has no effect: the game paces its own frames to
+  the display's rate (see `TL_PACE` below). Anti-aliasing (FSAA) has no effect, because the original Mac
   version never requested it either.
 - **Keyboard:** accented Latin letters work in names and chat (é, ü, ñ, ß; Option-key accents too).
   Scripts outside Latin-1 cannot be typed, because the game only accepts single-byte characters.

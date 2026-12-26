@@ -168,7 +168,8 @@ static void pump(void) {
           if (!inside) break;
           int down = t == NSEventTypeLeftMouseDown || t == NSEventTypeRightMouseDown || t == NSEventTypeOtherMouseDown;
           int b = (t == NSEventTypeLeftMouseDown || t == NSEventTypeLeftMouseUp) ? 1 : (t == NSEventTypeRightMouseDown || t == NSEventTypeRightMouseUp) ? 2 : 3;
-          if (b == 1 && (mods & 0x1000)) b = 2;   /* control-click = right click */
+          static int left_is = 1;                 /* control-click = right click; let go of as what it was pressed as */
+          if (b == 1) { if (down) left_is = (mods & 0x1000) ? 2 : 1; b = left_is; }
           to_game(ev, &e.x, &e.y); mx = e.x; my = e.y;
           e.button = b; e.clicks = (int)[ev clickCount]; e.mods = mods;
           if (down) buttons |= 1u << (b - 1); else buttons &= ~(1u << (b - 1));

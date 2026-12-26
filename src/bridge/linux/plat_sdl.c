@@ -224,7 +224,8 @@ static void pump(void) {
       case EV_SDL_BDOWN: case EV_SDL_BUP: {
         int x, y, down = ev.type == EV_SDL_BDOWN; memcpy(&x, b + 20, 4); memcpy(&y, b + 24, 4);
         int sb = b[16], bt = sb == 1 ? 1 : sb == 3 ? 2 : 3;
-        if (bt == 1 && down && (mods & 0x1000)) bt = 2;          /* control-click = right click, as on the Mac */
+        static int left_is = 1;                                   /* control-click = right click, as on the Mac; let go of as */
+        if (bt == 1) { if (down) left_is = (mods & 0x1000) ? 2 : 1; bt = left_is; }   /* what it was pressed as, whatever Ctrl does meanwhile */
         to_game(x, y, &e.x, &e.y); mx = e.x; my = e.y;
         e.button = bt; e.clicks = b[18] ? b[18] : 1; e.mods = mods;
         if (down) buttons |= 1u << (bt - 1); else buttons &= ~(1u << (bt - 1));
