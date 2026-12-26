@@ -19,8 +19,8 @@ layer, the "bridge", stands in for the old Mac system libraries, sound engine an
 | Linux on x86-64 | Runs; used for testing with software graphics |
 | macOS on Apple silicon | An earlier version was played on an M1. The latest changes haven't been tried there |
 
-Not working: Steam Cloud and achievements (the game runs offline), controllers, and anti-aliasing, which the Mac
-version never asked the graphics driver for.
+Not working: Steam Cloud and achievements (the game runs offline), and controllers. Anti-aliasing
+only works with full screen turned on in Settings (see [Notes on behaviour](#notes-on-behaviour)).
 
 ## What you need
 
@@ -108,8 +108,9 @@ This makes `Torchlight.app`.
   includes your screen's native Retina sizes (for example 2560×1600 or 2880×1800) for the sharpest
   picture. At those sizes the menus scale up, so they stay readable.
 - **Vsync:** on a Mac it follows the game's setting. On Linux that setting has no effect: the game paces its own frames to
-  the display's rate (see `TL_PACE` below). Anti-aliasing (FSAA) has no effect, because the original Mac
-  version never requested it either.
+  the display's rate (see `TL_PACE` below).
+- **Anti-aliasing:** the FSAA setting itself has no effect. With full screen turned on in Settings, the game always
+  asks for 2x anti-aliasing. In a window it asks for none, and going full screen with Alt-Enter doesn't change that.
 - **Keyboard:** accented Latin letters work in names and chat (é, ü, ñ, ß; Option-key accents too).
   Scripts outside Latin-1 cannot be typed, because the game only accepts single-byte characters.
 - **Linux:** Alt-Enter switches full screen, Ctrl-Q quits.
