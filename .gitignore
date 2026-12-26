@@ -1,0 +1,31 @@
+# This repository must never contain anything from the game. Everything below is either a copy of the
+# game, made from it by tools/regenerate.sh, or built from that.
+/game/
+*.app/
+Pak.zip
+*.icns
+/image.bin
+/src/units/
+/src/weak/
+/src/bridge/dispatch.c
+/src/bridge/imports_linked.c
+/src/bridge/eh_tables.c
+/src/bridge/stubs.h
+/src/bridge/entry.h
+/regen_work/
+/obj/
+/res/
+/torchlight
+/torchlight.previous
+
+# Tools you unpack here, logs, screenshots, saves
+/ghidra_*/
+/dd/
+*.zip
+*.log
+/bench-results.txt
+*.ppm
+*.SVT
+*.svt
+__pycache__/
+*.pyc
