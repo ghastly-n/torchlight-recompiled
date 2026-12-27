@@ -119,7 +119,7 @@ static uint32_t fbo, fb_cur;   /* our framebuffer; what the game believes is bou
 typedef void (*PFBind)(uint32_t, uint32_t);
 static PFBind pFBind;
 static uint32_t rb[2];
-static int fsaa_req;   /* anti-aliasing samples the game asked for (Settings > FSAA) */
+static int fsaa_req;   /* anti-aliasing samples the game asked for (Settings > Antialiasing) */
 static int fsaa; static uint32_t fbo_res, rb_res;   /* multisampled drawing + a plain buffer to resolve into */
 static void fb_storage(int w, int h) {
   typedef void (*PRbStore)(uint32_t, uint32_t, int32_t, int32_t); typedef void (*PRbStoreMS)(uint32_t, int32_t, uint32_t, int32_t, int32_t);
@@ -145,6 +145,7 @@ static void fb_setup(void) {
   pFBind = (PFBind)plat_getproc("glBindFramebufferEXT");
   if (!gf || !gr || !br || !rs || !fr || !ck || !pFBind || !plat_getproc("glBlitFramebufferEXT")) { fprintf(stderr, "[tl] no framebuffer objects: drawing straight to the window\n"); return; }
   gf(1, &fbo); gr(2, rb);
+  { const char *e = getenv("TL_AA"); if (e && *e) fsaa_req = atoi(e); }   /* samples, whatever the game's setting: 0, 2, 4... */
   if (fsaa_req > 1 && plat_getproc("glRenderbufferStorageMultisampleEXT")) {   /* anti-aliasing: draw multisampled, resolve at the end */
     typedef void (*PGI)(uint32_t, int32_t *); int32_t mx = 0; ((PGI)plat_getproc("glGetIntegerv"))(0x8D57, &mx);   /* MAX_SAMPLES */
     fsaa = fsaa_req < mx ? fsaa_req : mx;
@@ -153,11 +154,12 @@ static void fb_setup(void) {
   fb_storage(win_w, win_h);
   pFBind(0x8D40, fbo);
   fr(0x8D40, 0x8CE0, 0x8D41, rb[0]); fr(0x8D40, 0x8D00, 0x8D41, rb[1]); fr(0x8D40, 0x8D20, 0x8D41, rb[1]);
+  if (fsaa > 1 && ck(0x8D40) != 0x8CD5) { fsaa = 0; fb_storage(win_w, win_h); }   /* not possible here: do without */
   if (ck(0x8D40) != 0x8CD5) { fprintf(stderr, "[tl] off-screen framebuffer incomplete; drawing straight to the window\n"); pFBind(0x8D40, 0); fbo = 0; return; }
   if (fsaa > 1) {
     pFBind(0x8D40, fbo_res); fr(0x8D40, 0x8CE0, 0x8D41, rb_res);
-    if (ck(0x8D40) != 0x8CD5) fsaa = 0;
-    pFBind(0x8D40, fbo);
+    int ok = ck(0x8D40) == 0x8CD5; pFBind(0x8D40, fbo);
+    if (!ok) { fsaa = 0; fb_storage(win_w, win_h); }
   }
   fprintf(stderr, "[tl] drawing at %dx%d, shown scaled to %dx%d pixels%s\n", win_w, win_h, dw, dh, fsaa > 1 ? " (anti-aliased)" : "");
   if (fsaa > 1) fprintf(stderr, "[tl] anti-aliasing: %d samples\n", fsaa);
@@ -221,6 +223,19 @@ static void fb_present(void) {
   }
   pFBind(0x8D40, 0);   /* the window's own framebuffer stays bound until the frame is shown (macOS needs that) */
 }
+/* pixels can't be read straight from an anti-aliased picture: around a read, use the plain copy of it */
+static void fb_read_begin(void) {
+  if (fsaa < 2 || fb_cur) return;
+  typedef void (*PBlit)(int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, uint32_t, uint32_t);
+  static PBlit bl; if (!bl) bl = (PBlit)plat_getproc("glBlitFramebufferEXT");
+  typedef void (*PEn)(uint32_t); typedef uint8_t (*PIs)(uint32_t);
+  static PEn en, dis; static PIs is; if (!is) { en = (PEn)plat_getproc("glEnable"); dis = (PEn)plat_getproc("glDisable"); is = (PIs)plat_getproc("glIsEnabled"); }
+  int sc = is(0x0C11); if (sc) dis(0x0C11);   /* SCISSOR_TEST would limit the copy */
+  pFBind(0x8CA8, fbo); pFBind(0x8CA9, fbo_res); bl(0, 0, win_w, win_h, 0, 0, win_w, win_h, 0x4000, 0x2600);
+  if (sc) en(0x0C11);
+  pFBind(0x8CA9, fbo); pFBind(0x8CA8, fbo_res);
+}
+static void fb_read_end(void) { if (fsaa > 1 && !fb_cur) pFBind(0x8D40, fbo); }
 static void fb_after_swap(void) { if (fbo) pFBind(0x8D40, fb_cur ? fb_cur : fbo); }
 static uint32_t fb_map(uint32_t id) { return (id == 0 && fbo) ? fbo : id; }
 static void fb_bound(uint32_t target, uint32_t id) { (void)target; fb_cur = id; }
@@ -360,7 +375,7 @@ static void screenshot(const char *path) {
   if (bf) bf(0x8D40, fb_map(0));
   if (pBind) pBind(0x88EB, 0);
   unsigned char *px = malloc((size_t)win_w * win_h * 3); ps(0x0D05, 1);
-  rp(0, 0, win_w, win_h, 0x1907, 0x1401, px);
+  uint32_t was = fb_cur; fb_cur = 0; fb_read_begin(); rp(0, 0, win_w, win_h, 0x1907, 0x1401, px); fb_read_end(); fb_cur = was;
   if (pBind && bound[T_PACK]) pBind(0x88EB, bound[T_PACK]);
   FILE *f = fopen(path, "wb");
   if (f) { fprintf(f, "P6\n%d %d\n255\n", win_w, win_h); for (int y = win_h - 1; y >= 0; y--) fwrite(px + (size_t)y * win_w * 3, 1, (size_t)win_w * 3, f); fclose(f); }
@@ -425,7 +440,9 @@ static void pf_attribs(uint32_t a) {   /* CGL/AGL attribute lists: kCGLPFASample
     int has = 0; for (unsigned k = 0; k < sizeof valued; k++) if (t == valued[k]) has = 1;
     if (!has) continue;
     uint32_t v = rd32(a + 4 * i + 4); i++;
-    if (t == 56) fsaa_req = (int)v;
+    /* In full screen the game asks for 1 sample buffer (55) with 2 samples (56). For a window it puts the 2 in the
+       wrong place, asking for "2 sample buffers" and no samples: read that as it was meant. */
+    if (t == 56) fsaa_req = (int)v; else if (t == 55 && v > 1) fsaa_req = (int)v;
   }
 }
 B(cgl_ChoosePixelFormat) { pf_attribs(ARG(0)); wr32(ARG(1), fake_obj()); if (ARG(2)) wr32(ARG(2), 1); RET(0); }
@@ -441,7 +458,7 @@ B(cgl_DescribeRenderer) {   /* (info, index, prop, GLint *value) */
   else if (p == 77 /* kCGLRPDisplayMask */) v = 1;
   wr32(ARG(3), v); RET(0);
 }
-B(cgl_SetFullScreen) { ensure_window(); plat_set_fullscreen(1); RET(0); }
+B(cgl_SetFullScreen) { ensure_window(); plat_game_mode(1); RET(0); }
 B(cgl_SetParameter) {   /* CGLSetParameter(ctx, pname, const GLint *values): only the swap interval (vsync) matters here */
   if (ARG(1) == 222 && ARG(2)) { ensure_window(); plat_set_swap_interval((int)rd32(ARG(2))); }
   RET(0); }

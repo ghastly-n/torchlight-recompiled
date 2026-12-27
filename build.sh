@@ -44,6 +44,7 @@ if [ "$(cat obj/.opt 2>/dev/null)" != "$OPT" ]; then
 fi
 export CFLAGS OPT
 if [ ! -f src/bridge/stubs.h ] || [ src/bridge/imports_linked.c -nt src/bridge/stubs.h ]; then python3 src/gen_stubs.py; fi
+python3 src/gen_weak.py      # a new native version in the bridge: only the unit it's from is built again
 find src/units -name '*.c' | sort > obj/units.txt
 TOTAL=$(wc -l < obj/units.txt | tr -d ' ')
 echo "Compiling $TOTAL game units with $JOBS jobs (the first build takes a while: roughly 20-60 minutes)..."

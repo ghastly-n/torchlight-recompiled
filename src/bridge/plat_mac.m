@@ -311,3 +311,4 @@ void plat_set_fullscreen(int on) {
   int is = ([win styleMask] & NSWindowStyleMaskFullScreen) != 0;
   if (on != is) [win toggleFullScreen:nil];
 }
+void plat_game_mode(int fs) { plat_set_fullscreen(fs); }

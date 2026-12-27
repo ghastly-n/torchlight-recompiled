@@ -31,6 +31,7 @@ void plat_set_cursor(const char *png_path);              /* use this PNG (hot sp
 void plat_drawable_size(int *w, int *h);
 void plat_set_game_size(int w, int h);
 void plat_set_fullscreen(int on);
+void plat_game_mode(int fullscreen);   /* the game starts in a window or full screen, as its own setting says */
 void plat_screen_pixels(int *w, int *h);                 /* main screen size in device pixels */
 void plat_set_title(const char *utf8);                  /* window title */
 void plat_set_clipboard(const char *utf8);              /* copy text to the system clipboard */

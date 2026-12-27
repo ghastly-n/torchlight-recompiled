@@ -47,7 +47,7 @@ B(b_CreateNewWindow) {   /* (WindowClass, attributes, const Rect *bounds, Window
   win[nwin].ref = ref; win[nwin].t = v[0]; win[nwin].l = v[1]; win[nwin].b = v[2]; win[nwin].r = v[3]; nwin++;
   fprintf(stderr, "[tl] game created a window: %d x %d (class %u)\n", v[3] - v[1], v[2] - v[0], ARG(0));
   { extern int tl_game_w, tl_game_h; if (v[3] - v[1] >= 320 && v[2] - v[0] >= 200) { tl_game_w = v[3] - v[1]; tl_game_h = v[2] - v[0]; } }
-  { extern int tl_window_open(void); extern void plat_set_fullscreen(int); if (ARG(0) == 6 && tl_window_open()) plat_set_fullscreen(0); }
+  { extern int tl_window_open(void); extern void plat_game_mode(int); if (ARG(0) == 6 && tl_window_open()) plat_game_mode(0); }
   wr32(ARG(3), ref); RET(0);
 }
 static int wfind(uint32_t ref) { for (int i = 0; i < nwin; i++) if (win[i].ref == ref) return i; return -1; }

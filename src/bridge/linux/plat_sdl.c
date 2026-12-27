@@ -184,6 +184,7 @@ static uint32_t utf8_first(const char *s) {     /* the first character, if the g
 }
 static int pending;  static TLEvent pend;      /* a key press waiting for the text it types */
 static void flush_pending(void) { if (pending) { push(&pend); pending = 0; } }
+static void alt_enter(void);
 static int is_fullscreen(void) { return win && (p_SDL_GetWindowFlags(win) & WIN_FULLSCREEN); }
 
 static void pump(void) {
@@ -249,7 +250,7 @@ static void pump(void) {
           e.kind = EV_MODIFIERS; e.mods = mods; e.keycode = k; push(&e); break;
         }
         mods = (nm & ~0x400u) | (mods & 0x400u);
-        if (down && sc == 40 && (mods & 0x800)) { if (!rep) plat_set_fullscreen(!is_fullscreen()); break; }   /* Alt-Enter */
+        if (down && sc == 40 && (mods & 0x800)) { if (!rep) alt_enter(); break; }   /* Alt-Enter */
         if (down && sc == 20 && (mods & 0x1100)) { e.kind = EV_QUIT; push(&e); break; }                     /* Ctrl-Q / Super-Q */
         e.keycode = k; e.mods = mods;
         set_key(k, down);
@@ -425,6 +426,25 @@ void plat_set_fullscreen(int on) {
   /* full screen with several monitors: keep the pointer on the game's screen, as the original did */
   p_SDL_SetWindowGrab(win, on && p_SDL_GetNumVideoDisplays() > 1);
   if (!on) plat_set_game_size(W, H);
+}
+
+/* Alt-Enter is remembered for the next start: a small file holds the game's own setting (0 window, 1 full screen)
+   and what Alt-Enter changed it to. Changing the setting itself afterwards makes the file out of date: it is removed. */
+static int game_mode;
+static const char *mode_file(void) {
+  static char p[1024]; const char *d = getenv("TL_APPSUPPORT"); if (!d || !*d) return NULL;
+  snprintf(p, sizeof p, "%s/torchlight-recompiled/fullscreen", d); return p;
+}
+static void alt_enter(void) {
+  int on = !is_fullscreen(); plat_set_fullscreen(on);
+  const char *p = mode_file(); if (!p) return;
+  if (on == game_mode) { remove(p); return; }
+  FILE *f = fopen(p, "w"); if (f) { fprintf(f, "%d %d\n", game_mode, on); fclose(f); }
+}
+void plat_game_mode(int fs) {
+  int was = -1, on = fs; const char *p = mode_file(); FILE *f = p ? fopen(p, "r") : NULL; game_mode = fs;
+  if (f) { int ok = fscanf(f, "%d %d", &was, &on) == 2 && was == fs; fclose(f); if (!ok) { on = fs; remove(p); } }
+  plat_set_fullscreen(on != 0);
 }
 
 /* ---- sound: the default output device, fed from a ring buffer the game thread fills ---------- */
