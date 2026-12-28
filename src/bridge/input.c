@@ -3,7 +3,7 @@
    events with ReceiveNextEvent, dispatches them with SendEventToEventTarget, and reads them with
    GetEventClass/GetEventKind/GetEventParameter. It also polls GetKeys and GetGlobalMouse.
    TL_INPUT="frame:action;..." injects scripted input for testing (actions: move:x,y  click:x,y
-   rclick:x,y  key:code  wheel:n). */
+   rclick:x,y  key:code  hold:code  wheel:n). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -46,6 +46,7 @@ static Ev *ev_get(uint32_t o) { return (o && rd32(o) == EV_MAGIC) ? &evs[rd32(o 
 static struct { long frame; char act[16]; float a, b; } script[512]; static int nscript = -1, sidx;
 extern unsigned long tl_frame_count(void);
 static float sx, sy; static uint32_t buttons_script; static int script_used;
+static int held_key = -1;    /* hold:code keeps a key down, hold:-1 lets go */
 static int script_event(TLEvent *e) {
   if (nscript < 0) {
     nscript = 0; const char *s = getenv("TL_INPUT");
@@ -63,6 +64,7 @@ static int script_event(TLEvent *e) {
     memset(e, 0, sizeof *e);
     const char *a = script[sidx].act;
     if (!strcmp(a, "inactive") || !strcmp(a, "active")) { memset(e, 0, sizeof *e); e->kind = a[0] == 'i' ? EV_APP_INACTIVE : EV_APP_ACTIVE; sidx++; return 1; }
+    if (!strcmp(a, "hold")) { held_key = (int)script[sidx].a; sidx++; continue; }
     if (!strcmp(a, "move")) { sx = script[sidx].a; sy = script[sidx].b; e->kind = EV_MOUSE_MOVED; e->x = sx; e->y = sy; sidx++; return 1; }
     if (!strcmp(a, "click") || !strcmp(a, "rclick")) {
       e->dx = script[sidx].a - sx; e->dy = script[sidx].b - sy;
@@ -173,11 +175,11 @@ B(b_GetEventParameter) {   /* (event, name, desiredType, *actualType, bufferSize
 }
 
 /* ---- polling ----------------------------------------------------------------------------------- */
-B(b_GetKeys) { uint8_t km[16]; plat_keymap(km); memcpy(P(ARG(0)), km, 16); }
+B(b_GetKeys) { uint8_t km[16]; plat_keymap(km); if (held_key >= 0 && held_key < 128) km[held_key >> 3] |= 1 << (held_key & 7); memcpy(P(ARG(0)), km, 16); }
 B(b_GetGlobalMouse) { float x, y; plat_mouse(&x, &y); if (script_used) { x = sx; y = sy; }
   int16_t pt[2] = {(int16_t)y, (int16_t)x}; memcpy(P(ARG(0)), pt, 4); }
 B(b_GetCurrentButtonState) { RET(plat_buttons() | buttons_script); }
-B(b_GetCurrentKeyModifiers) { RET(plat_modifiers()); }
+B(b_GetCurrentKeyModifiers) { RET(plat_modifiers() | (held_key == 56 ? 0x200 : 0)); }
 B(b_CGCursorIsVisible) { RET(1); }
 
 static const struct { const char *name; BridgeFn fn; } TI[] = {
