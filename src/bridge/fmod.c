@@ -79,7 +79,7 @@ static int parse_wav(Sound *s, const uint8_t *d, long n) {
     const uint8_t *c = d + p + 8;
     if (sz < 0 || p + 8 + sz > n) sz = n - p - 8;
     if (id == 0x20746d66 && sz >= 16) { fmt = c[0] | c[1] << 8; ch = c[2] | c[3] << 8; rate = (int)(c[4] | c[5] << 8 | c[6] << 16 | (uint32_t)c[7] << 24); bits = c[14] | c[15] << 8; }
-    else if (id == 0x61746164 && ch > 0 && (fmt == 1 || fmt == 0xFFFE) && (bits == 8 || bits == 16)) {
+    else if (id == 0x61746164 && ch > 0 && ch <= 8 && rate > 0 && (fmt == 1 || fmt == 0xFFFE) && (bits == 8 || bits == 16)) {
       long frames = sz / (ch * (bits / 8));
       s->pcm = malloc(sizeof(float) * (size_t)(frames * ch + 1)); s->frames = frames; s->ch = ch; s->rate = rate;
       for (long i = 0; i < frames * ch; i++) s->pcm[i] = bits == 16 ? (int16_t)(c[2 * i] | c[2 * i + 1] << 8) / 32768.0f : (c[i] - 128) / 128.0f;
@@ -114,7 +114,7 @@ static void create(int stream) {   /* (this, name, mode, exinfo, Sound **out) */
     s->ch = vorbis_channels(v); s->rate = vorbis_rate(v);
     if (stream || (mode & 0x80)) { s->stream = 1; s->vd = v; s->file = d; s->frames = vorbis_length(v); }
     else {
-      long cap = vorbis_length(v) > 0 ? (long)vorbis_length(v) + 8192 : 1 << 20, got = 0, r;
+      long cap = vorbis_length(v) > 0 && vorbis_length(v) < 1 << 24 ? (long)vorbis_length(v) + 8192 : 1 << 20, got = 0, r;   /* a damaged file can claim any length */
       s->pcm = malloc(sizeof(float) * (size_t)cap * s->ch);
       while ((r = vorbis_read(v, s->pcm + got * s->ch, (int)(cap - got < 4096 ? cap - got : 4096))) > 0) {
         got += r; if (cap - got < 4096) { cap *= 2; s->pcm = realloc(s->pcm, sizeof(float) * (size_t)cap * s->ch); }
@@ -193,7 +193,7 @@ static void mix(float *out, int frames) {
       float l, r;
       if (s->stream) {
         float a0 = stream_frame(s, p, 0), a1 = stream_frame(s, p + 1, 0);
-        if (isnan(a0)) { if (s->loop) { vorbis_rewind(s->vd); s->sbuf_pos = s->sbuf_frames = 0; ch->pos = 0; i--; continue; } ch->playing = 0; break; }
+        if (isnan(a0)) { if (s->loop && ch->pos >= 1) { vorbis_rewind(s->vd); s->sbuf_pos = s->sbuf_frames = 0; ch->pos = 0; i--; continue; } ch->playing = 0; break; }
         if (isnan(a1)) a1 = a0;
         l = a0 + (a1 - a0) * fr;
         if (s->ch > 1) { float b0 = stream_frame(s, p, 1), b1 = stream_frame(s, p + 1, 1); if (isnan(b0)) b0 = 0; if (isnan(b1)) b1 = b0; r = b0 + (b1 - b0) * fr; } else r = l;

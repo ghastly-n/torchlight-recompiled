@@ -39,7 +39,7 @@ typedef struct {
 } Book;
 static int book_build(Book *b) {
   uint32_t marker[33]; memset(marker, 0, sizeof marker);
-  b->tree = calloc((size_t)b->entries * 2 + 2, sizeof(Node)); b->nnodes = 1;
+  int cap = b->entries * 2 + 2; b->tree = calloc((size_t)cap, sizeof(Node)); b->nnodes = 1; if (!b->tree) return -1;
   int used = 0, last = -1;
   for (int i = 0; i < b->entries; i++) if (b->len[i]) { used++; last = i; }
   if (used == 1) { b->tree[0].child[0] = -(last + 1); b->tree[0].child[1] = -(last + 1); return 0; }
@@ -51,8 +51,12 @@ static int book_build(Book *b) {
     int node = 0;
     for (int k = length - 1; k >= 0; k--) {
       int bit = (entry >> k) & 1;
+      if (b->tree[node].child[bit] < 0 || (k == 0 && b->tree[node].child[bit])) return -1;   /* two codes collide */
       if (k == 0) { b->tree[node].child[bit] = -(i + 1); break; }
-      if (b->tree[node].child[bit] <= 0) { b->tree[node].child[bit] = b->nnodes++; }
+      if (!b->tree[node].child[bit]) {
+        if (b->nnodes == cap) { Node *t = realloc(b->tree, (size_t)cap * 2 * sizeof(Node)); if (!t) return -1; memset(t + cap, 0, (size_t)cap * sizeof(Node)); b->tree = t; cap *= 2; }
+        b->tree[node].child[bit] = b->nnodes++;
+      }
       node = b->tree[node].child[bit];
     }
     for (int j = length; j > 0; j--) {
@@ -85,10 +89,12 @@ static int lookup1_values(int entries, int dim) {
 static int book_read(Book *b, Bits *bs) {
   if (getbits(bs, 24) != 0x564342) return -1;
   b->dim = (int)getbits(bs, 16); b->entries = (int)getbits(bs, 24);
-  b->len = calloc((size_t)b->entries, 1);
+  if (bs->eof || (size_t)b->entries > (bs->len - bs->pos) * 8 + 65536) return -1;
+  b->len = calloc((size_t)b->entries + 1, 1); if (!b->len) return -1;
   if (getbit(bs)) {   /* ordered */
     int cur = 0, l = (int)getbits(bs, 5) + 1;
     while (cur < b->entries) {
+      if (l > 32) return -1;
       int n = (int)getbits(bs, ilog((uint32_t)(b->entries - cur)));
       for (int i = 0; i < n && cur < b->entries; i++) b->len[cur++] = (uint8_t)l;
       l++; if (bs->eof) return -1;
@@ -104,10 +110,11 @@ static int book_read(Book *b, Bits *bs) {
   if (b->lookup == 1 || b->lookup == 2) {
     float mn = float32_unpack(getbits(bs, 32)), delta = float32_unpack(getbits(bs, 32));
     int vbits = (int)getbits(bs, 4) + 1, seq = getbit(bs);
+    if (bs->eof || b->dim < 1 || (int64_t)b->entries * b->dim > 1 << 24) return -1;
     int nvals = b->lookup == 1 ? lookup1_values(b->entries, b->dim) : b->entries * b->dim;
     uint32_t *mult = malloc(sizeof(uint32_t) * (size_t)(nvals ? nvals : 1));
     for (int i = 0; i < nvals; i++) mult[i] = getbits(bs, vbits);
-    b->vq = malloc(sizeof(float) * (size_t)b->entries * b->dim);
+    b->vq = malloc(sizeof(float) * ((size_t)b->entries * b->dim + 1)); if (!mult || !b->vq) { free(mult); return -1; }
     for (int e = 0; e < b->entries; e++) {
       float last = 0; int div = 1;
       for (int i = 0; i < b->dim; i++) {
@@ -163,14 +170,14 @@ static int next_page(VorbisDec *v) {
     const uint8_t *h = v->data + v->page_pos;
     if (memcmp(h, "OggS", 4)) { v->page_pos++; continue; }   /* resync */
     v->nseg = h[26];
-    if (v->page_pos + 27 + v->nseg > v->len) return 0;
+    if (v->page_pos + 27 + v->nseg > v->len) { v->nseg = v->segi = 0; return 0; }
     memcpy(v->seg, h + 27, (size_t)v->nseg);
-    int64_t g = 0; for (int i = 7; i >= 0; i--) g = (g << 8) | h[6 + i];
-    v->page_granule = g; v->page_eos = (h[5] & 4) != 0;
+    uint64_t g = 0; for (int i = 7; i >= 0; i--) g = (g << 8) | h[6 + i];
+    v->page_granule = (int64_t)g; v->page_eos = (h[5] & 4) != 0;
     v->segi = 0; v->seg_data = v->page_pos + 27 + v->nseg;
     size_t body = 0; for (int i = 0; i < v->nseg; i++) body += v->seg[i];
     v->page_pos = v->seg_data + body;
-    if (v->page_pos > v->len) return 0;
+    if (v->page_pos > v->len) { v->nseg = v->segi = 0; return 0; }   /* cut off: nothing of it may be read */
     return 1;
   }
 }
@@ -191,9 +198,9 @@ static int read_headers(VorbisDec *v) {
   if (!next_packet(v) || v->pkt_len < 30 || v->pkt[0] != 1 || memcmp(v->pkt + 1, "vorbis", 6)) return -1;
   v->channels = v->pkt[11]; v->rate = (int)(v->pkt[12] | v->pkt[13] << 8 | v->pkt[14] << 16 | (uint32_t)v->pkt[15] << 24);
   v->bs[0] = 1 << (v->pkt[28] & 15); v->bs[1] = 1 << (v->pkt[28] >> 4);
-  if (v->channels < 1 || v->channels > 8 || v->bs[0] < 64 || v->bs[1] > 8192 || v->bs[0] > v->bs[1]) return -1;
-  if (!next_packet(v) || v->pkt[0] != 3) return -1;                 /* comments */
-  if (!next_packet(v) || v->pkt[0] != 5) return -1;                 /* setup */
+  if (v->channels < 1 || v->channels > 8 || v->bs[0] < 64 || v->bs[1] > 8192 || v->bs[0] > v->bs[1] || v->rate < 1) return -1;
+  if (!next_packet(v) || v->pkt_len < 7 || v->pkt[0] != 3) return -1;                 /* comments */
+  if (!next_packet(v) || v->pkt_len < 7 || v->pkt[0] != 5) return -1;                 /* setup */
   b.p = v->pkt; b.len = v->pkt_len; b.pos = 7; b.bit = 0; b.eof = 0;
   v->nbooks = (int)getbits(&b, 8) + 1; v->books = calloc((size_t)v->nbooks, sizeof(Book));
   for (int i = 0; i < v->nbooks; i++) if (book_read(&v->books[i], &b)) return -2;
@@ -208,7 +215,8 @@ static int read_headers(VorbisDec *v) {
     for (int c = 0; c <= maxclass; c++) {
       f->cdim[c] = (int)getbits(&b, 3) + 1; f->csub[c] = (int)getbits(&b, 2);
       if (f->csub[c]) f->cmaster[c] = (int)getbits(&b, 8);
-      for (int k = 0; k < (1 << f->csub[c]); k++) f->subbooks[c][k] = (int)getbits(&b, 8) - 1;
+      for (int k = 0; k < (1 << f->csub[c]); k++) { f->subbooks[c][k] = (int)getbits(&b, 8) - 1; if (f->subbooks[c][k] >= v->nbooks) return -5; }
+      if (f->cmaster[c] >= v->nbooks) return -5;
     }
     f->mult = (int)getbits(&b, 2) + 1; int rb = (int)getbits(&b, 4);
     f->X[0] = 0; f->X[1] = 1 << rb; f->nvalues = 2;
@@ -228,6 +236,8 @@ static int read_headers(VorbisDec *v) {
     int casc[64];
     for (int c = 0; c < r->nclass; c++) { int lo = (int)getbits(&b, 3), hi = getbit(&b) ? (int)getbits(&b, 5) : 0; casc[c] = hi * 8 + lo; }
     for (int c = 0; c < r->nclass; c++) for (int k = 0; k < 8; k++) r->books[c][k] = (casc[c] >> k & 1) ? (int)getbits(&b, 8) : -1;
+    if (r->classbook >= v->nbooks || v->books[r->classbook].dim < 1) return -6;
+    for (int c = 0; c < r->nclass; c++) for (int k = 0; k < 8; k++) if (r->books[c][k] >= 0 && (r->books[c][k] >= v->nbooks || !v->books[r->books[c][k]].vq)) return -6;
   }
   v->nmaps = (int)getbits(&b, 6) + 1; v->maps = calloc((size_t)v->nmaps, sizeof(Mapping));
   for (int i = 0; i < v->nmaps; i++) {
@@ -236,15 +246,15 @@ static int read_headers(VorbisDec *v) {
     m->submaps = getbit(&b) ? (int)getbits(&b, 4) + 1 : 1;
     if (getbit(&b)) {
       m->steps = (int)getbits(&b, 8) + 1; int bits = ilog((uint32_t)v->channels - 1);
-      for (int s = 0; s < m->steps; s++) { m->mag[s] = (int)getbits(&b, bits); m->ang[s] = (int)getbits(&b, bits); }
+      for (int s = 0; s < m->steps; s++) { m->mag[s] = (int)getbits(&b, bits); m->ang[s] = (int)getbits(&b, bits); if (m->mag[s] >= v->channels || m->ang[s] >= v->channels || m->mag[s] == m->ang[s]) return -7; }
     }
     if (getbits(&b, 2)) return -8;
-    for (int c = 0; c < v->channels; c++) m->mux[c] = m->submaps > 1 ? (int)getbits(&b, 4) : 0;
-    for (int s = 0; s < m->submaps; s++) { getbits(&b, 8); m->floor[s] = (int)getbits(&b, 8); m->residue[s] = (int)getbits(&b, 8); }
+    for (int c = 0; c < v->channels; c++) { m->mux[c] = m->submaps > 1 ? (int)getbits(&b, 4) : 0; if (m->mux[c] >= m->submaps) return -8; }
+    for (int s = 0; s < m->submaps; s++) { getbits(&b, 8); m->floor[s] = (int)getbits(&b, 8); m->residue[s] = (int)getbits(&b, 8); if (m->floor[s] >= v->nfloors || m->residue[s] >= v->nres) return -8; }
   }
   v->nmodes = (int)getbits(&b, 6) + 1; v->modes = calloc((size_t)v->nmodes, sizeof(Mode));
   for (int i = 0; i < v->nmodes; i++) {
-    v->modes[i].blockflag = getbit(&b); getbits(&b, 16); getbits(&b, 16); v->modes[i].mapping = (int)getbits(&b, 8);
+    v->modes[i].blockflag = getbit(&b); getbits(&b, 16); getbits(&b, 16); v->modes[i].mapping = (int)getbits(&b, 8); if (v->modes[i].mapping >= v->nmaps) return -9;
   }
   if (b.eof || !getbit(&b)) return -9;   /* framing bit */
   for (int c = 0; c < v->channels; c++) {
@@ -304,6 +314,7 @@ static int floor1_decode(VorbisDec *v, Floor1 *f, Bits *b, float *out, int n2) {
       if (val >= room) fy[i] = highroom > lowroom ? val - lowroom + pred : pred - val + highroom - 1;
       else fy[i] = (val & 1) ? pred - (val + 1) / 2 : pred + val / 2;
     } else { step2[i] = 0; fy[i] = pred; }
+    if (fy[i] < 0) fy[i] = 0; else if (fy[i] >= range) fy[i] = range - 1;   /* only a damaged file goes outside */
   }
   int *line = v->flr_y;
   for (int i = 0; i < n2; i++) line[i] = 0;
@@ -504,10 +515,11 @@ static int decode_packet(VorbisDec *v) {   /* fills v->outbuf with frames; retur
 /* ---------------- public ---------------- */
 VorbisDec *vorbis_open(const uint8_t *data, size_t len) {
   if (!inv_db[255]) for (int i = 0; i < 256; i++) inv_db[i] = (float)exp((i - 255) * (log(1.0 / 1.0649863e-07) / 255.0));
+  if (len < 27) return NULL;
   VorbisDec *v = calloc(1, sizeof *v); v->data = data; v->len = len;
   /* last page's granule = total samples */
   for (size_t p = len >= 27 ? len - 27 : 0; ; p--) {
-    if (!memcmp(data + p, "OggS", 4)) { int64_t g = 0; for (int i = 7; i >= 0; i--) g = (g << 8) | data[p + 6 + i]; v->last_granule = g; break; }
+    if (!memcmp(data + p, "OggS", 4)) { uint64_t g = 0; for (int i = 7; i >= 0; i--) g = (g << 8) | data[p + 6 + i]; v->last_granule = (int64_t)g; break; }
     if (p == 0 || len - p > 70000) break;
   }
   if (read_headers(v)) { vorbis_close(v); return NULL; }
