@@ -39,4 +39,10 @@ else
   export TL_THREADS="${TL_THREADS:-1}"
   if [ "$TL_THREADS" = 2 ]; then export mesa_glthread=true; else export mesa_glthread=false; fi
 fi
-"${TL_PROGRAM:-./torchlight}" image.bin 2>&1 | tee "${TL_LOG:-torchlight.log}"
+LOG="${TL_LOG:-torchlight.log}"
+"${TL_PROGRAM:-./torchlight}" image.bin 2>&1 | tee "$LOG"; r=${PIPESTATUS[0]}
+if [ "$r" != 0 ] && [ "$r" != 130 ] && [ "$r" != 143 ]; then   # keep the log of a crash (the last 10): the next start overwrites torchlight.log
+  mkdir -p crashes; C="crashes/$(date +%Y-%m-%d_%H-%M-%S)_$$.log"; cp "$LOG" "$C"; echo "Torchlight stopped unexpectedly (code $r). The log is $PWD/$C"
+  ls -t crashes/*.log | tail -n +11 | while read -r f; do rm -f "$f"; done
+fi
+exit "$r"

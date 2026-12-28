@@ -54,7 +54,11 @@ export mesa_glthread=false; [ "$TL_THREADS" = 2 ] && export mesa_glthread=true
 export TL_PERFLOG="${TL_PERFLOG-$LOGS/torchlight-perf.log}"
 [ -f "$LOGS/torchlight.log" ] && mv -f "$LOGS/torchlight.log" "$LOGS/torchlight.previous.log"
 ./program image.bin >"$LOGS/torchlight.log" 2>&1; r=$?
-[ $r = 0 ] || [ $r = 130 ] || [ $r = 143 ] || say "Torchlight stopped unexpectedly (code $r). The log is $LOGS/torchlight.log"
+if [ $r != 0 ] && [ $r != 130 ] && [ $r != 143 ]; then   # keep the log of a crash: starting again doesn't overwrite it (the last 10 are kept)
+  mkdir -p "$LOGS/crashes"; C="$LOGS/crashes/$(date +%Y-%m-%d_%H-%M-%S)_$$.log"; cp "$LOGS/torchlight.log" "$C"
+  ls -t "$LOGS/crashes"/*.log | tail -n +11 | while read -r f; do rm -f "$f"; done
+  say "Torchlight stopped unexpectedly (code $r). The log is $C"
+fi
 exit $r
 EOS
 chmod +x "$DEST/Torchlight.new"; mv -f "$DEST/Torchlight.new" "$DEST/Torchlight"
