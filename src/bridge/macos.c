@@ -1,3 +1,5 @@
+#include <pthread.h>
+#include <sys/random.h>
 #include <dirent.h>
 /* Bridge: a small slice of Carbon CoreServices and CoreFoundation, enough for start-up paths.
    - FSRef (80 opaque bytes in game memory) holds a tag + index into a host-side table of paths.
@@ -177,7 +179,24 @@ B(b_CFURLCreateCopyAppendingPathComponent) { char b[2048]; const char *p = url_p
 B(b_CFURLGetString) { char b[2048]; const char *p = url_path(ARG(0)); snprintf(b, sizeof b, "file://%s", p ? p : ""); RET(cfstr_new(b, strlen(b))); }
 B(b_CFURLCreateWithBytes) { char b[2048]; uint32_t n = ARG(2) < 2047 ? ARG(2) : 2047; memcpy(b, P(ARG(1)), n); b[n] = 0; RET(url_new(b)); }
 B(b_CFURLGetFSRef) { const char *p = url_path(ARG(0)); struct stat st; char hb[2048]; if (!p || stat(host(p, hb), &st)) { RET(0); return; } put_ref(ARG(1), p); RET(1); }
-B(b_CFUUIDCreate) { uint32_t o = g_malloc(24); wr32(o + 20, 1); wr32(o, TAG_UUID); for (int i = 0; i < 16; i++) MEM[o + 4 + i] = (uint8_t)rand(); RET(o); }
+/* The game makes one for every object it creates, copies the ID straight away and never releases it. So a small ring
+   of them is reused; taking new memory each time adds up in a long session. The bytes are random, as on a Mac:
+   rand() without a seed gave the same IDs at every start, and those were already in the saves. */
+B(b_CFUUIDCreate) {
+  static uint32_t ring; static unsigned at; static uint8_t pool[4096]; static unsigned left; static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+  pthread_mutex_lock(&mu);
+  if (!ring) ring = g_malloc(64 * 24);
+  if (left < 16) {   /* getentropy gives at most 256 bytes at a time */
+    for (int i = 0; i < 4096; i += 256) if (getentropy(pool + i, 256)) for (int k = 0; k < 256; k++) pool[i + k] = (uint8_t)rand();
+    left = 4096;
+  }
+  uint32_t o = ring + 24 * (at++ & 63);
+  left -= 16; memcpy(MEM + o + 4, pool + left, 16);
+  MEM[o + 10] = (MEM[o + 10] & 15) | 0x40; MEM[o + 12] = (MEM[o + 12] & 63) | 0x80;   /* marked as a random (version 4) ID */
+  wr32(o, TAG_UUID); wr32(o + 20, 0x40000000);   /* never freed */
+  pthread_mutex_unlock(&mu);
+  RET(o);
+}
 B(b_CFUUIDGetUUIDBytes) { /* returns a 16-byte struct through a hidden pointer */ memcpy(P(ARG(0)), P(ARG(1) + 4), 16); RET(ARG(0)); set_ESP(ESP() + 4); }
 B(b_CFArrayCreate) { uint32_t o = g_malloc(8 + 4 * ARG(2)); wr32(o, TAG_MISC); wr32(o + 4, ARG(2)); memcpy(P(o + 8), P(ARG(1)), 4 * ARG(2));
   for (uint32_t i = 0; i < ARG(2); i++) tl_cf_retain(rd32(o + 8 + 4 * i)); RET(o); }   /* arrays keep what they hold */
