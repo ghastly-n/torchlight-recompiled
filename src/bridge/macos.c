@@ -59,7 +59,7 @@ static uint32_t cfstr_new(const char *s, size_t n) {
   wr32(o, cfstr_isa); wr32(o + 4, 0x7c8); wr32(o + 8, d); wr32(o + 12, (uint32_t)n); wr32(o + 16, 1);
   return o;
 }
-static int cf_live_heap(uint32_t o) { return o >= 0x40000008u && o < 0xBE000000u && (o & 7) == 0 && rd32(o - 8) < 40; }
+static int cf_live_heap(uint32_t o) { return o >= 0x24000008u && o < 0xBE000000u && (o & 7) == 0 && rd32(o - 8) < 128; }
 static uint32_t cf_rc_off(uint32_t o) {   /* where the reference count is, or 0 for objects without one */
   if (!cf_live_heap(o)) return 0;
   uint32_t t = rd32(o), n = g_size(o);

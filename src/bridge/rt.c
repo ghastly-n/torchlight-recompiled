@@ -210,12 +210,15 @@ void tl_report(void) {
 }
 
 /* ---- heap inside the 32-bit address space ------------------------------------------------- */
-#define HEAP_LO 0x40000000u
+#define HEAP_LO 0x24000000u   /* the game image ends at 0x23675000 */
 #define HEAP_HI 0xBE000000u
-static uint32_t brk_ = HEAP_LO, freelist[40];
+enum { NCLS = 128 };
+static uint32_t brk_ = HEAP_LO, freelist[NCLS];
 static uint64_t heap_live;   /* bytes in blocks currently handed out */
 void tl_heap_stats(uint32_t *reserved_mb, uint32_t *live_mb) { *reserved_mb = (brk_ - HEAP_LO) >> 20; *live_mb = (uint32_t)(heap_live >> 20); }
-static int cls(uint32_t n) { int c = 4; while ((1u << c) < n) c++; return c; }
+/* block sizes: every 16 bytes up to 128, then four steps per doubling (160, 192, 224, 256, 320 ...). All are multiples of 16. */
+static int cls(uint32_t n) { if (n <= 128) return n <= 16 ? 0 : (int)((n + 15) / 16) - 1; int k = 31 - __builtin_clz(n - 1); return 8 + (k - 7) * 4 + (int)(((n - 1) >> (k - 2)) & 3); }
+static uint32_t csize(int c) { if (c < 8) return 16u * (c + 1); c -= 8; return (uint32_t)(5 + (c & 3)) << (c / 4 + 5); }
 /* TL_HEAPPROF: remember who allocated each live block, to find leaks (tl_heap_dump prints the totals).
    Indexed directly by address (blocks are 16-byte aligned); covers the first 512 MB of the heap. */
 static int heapprof = -1; static uint32_t *hp_caller, *hp_size; enum { HPBITS = 25 };
@@ -236,15 +239,16 @@ void tl_heap_dump(const char *tag) {
 }
 uint32_t g_malloc(uint32_t n) {
   if (n == 0) n = 1;
-  int c = cls(n + 8);
+  if (n > 0x70000000u) { fprintf(stderr, "[tl] out of game heap (one block of %u bytes)\n", n); exit(6); }
+  int c = cls(n + 8); uint32_t sz = csize(c);
   uint32_t b;
-  if (c < 40 && freelist[c]) { b = freelist[c]; freelist[c] = rd32(b + 8); }   /* (header rewritten below clears the free mark) */
-  else { b = brk_; brk_ += 1u << c; if (brk_ > HEAP_HI) { fprintf(stderr, "[tl] out of game heap\n"); exit(6); } }
-  wr32(b, (uint32_t)c); wr32(b + 4, n); heap_live += 1ull << c;
+  if (freelist[c]) { b = freelist[c]; freelist[c] = rd32(b + 8); }   /* (header rewritten below clears the free mark) */
+  else { b = brk_; if (sz > HEAP_HI - brk_) { fprintf(stderr, "[tl] out of game heap\n"); exit(6); } brk_ += sz; }
+  wr32(b, (uint32_t)c); wr32(b + 4, n); heap_live += sz;
   if (heapprof < 0) { heapprof = getenv("TL_HEAPPROF") != NULL; if (heapprof) { hp_caller = calloc(1u << HPBITS, 4); hp_size = calloc(1u << HPBITS, 4); } }
   if (heapprof) { uint32_t caller = rd32(ESP()); if (caller >= 0xEC000000u || caller < 0x1000) caller = rd32(ESP() + 4); hp_put(b, caller, n); }
   { static long ht = -2; if (ht == -2) { const char *e = getenv("TL_HEAPTRACE"); ht = e ? (long)strtoul(e, 0, 16) : -1; }
-    if (ht >= 0 && (uint32_t)ht >= b && (uint32_t)ht < b + (1u << c)) fprintf(stderr, "[heap] malloc(%u) -> 0x%x caller 0x%x/0x%x\n", n, b + 8, rd32(ESP()), rd32(ESP() + 4)); }
+    if (ht >= 0 && (uint32_t)ht >= b && (uint32_t)ht < b + sz) fprintf(stderr, "[heap] malloc(%u) -> 0x%x caller 0x%x/0x%x\n", n, b + 8, rd32(ESP()), rd32(ESP() + 4)); }
   return b + 8;
 }
 void g_free(uint32_t p) {
@@ -255,9 +259,9 @@ void g_free(uint32_t p) {
     if (reported++ < 5) { extern void tl_backtrace(void); fprintf(stderr, "[tl] DOUBLE FREE of 0x%x (caller 0x%x)\n", p, rd32(ESP())); tl_backtrace(); }
     return;
   }
-  if (c >= 40) { fprintf(stderr, "[tl] free of non-heap pointer 0x%x (caller 0x%x)\n", p, rd32(ESP())); return; }
-  { static int hi; static const char *e; if (!hi) { hi = 1; e = getenv("TL_HEAPTRACE"); } if (e) { uint32_t h = strtoul(e, 0, 16); if (h >= b && h < b + (1u << c)) fprintf(stderr, "[heap] free(0x%x) caller 0x%x/0x%x\n", p, rd32(ESP()), rd32(ESP() + 4)); } }
-  wr32(b, c | 0x80000000u); heap_live -= 1ull << c;
+  if (c >= NCLS) { fprintf(stderr, "[tl] free of non-heap pointer 0x%x (caller 0x%x)\n", p, rd32(ESP())); return; }
+  { static int hi; static const char *e; if (!hi) { hi = 1; e = getenv("TL_HEAPTRACE"); } if (e) { uint32_t h = strtoul(e, 0, 16); if (h >= b && h < b + csize((int)c)) fprintf(stderr, "[heap] free(0x%x) caller 0x%x/0x%x\n", p, rd32(ESP()), rd32(ESP() + 4)); } }
+  wr32(b, c | 0x80000000u); heap_live -= csize((int)c);
   if (heapprof > 0) hp_del(b);
   wr32(b + 8, freelist[c]); freelist[c] = b;
 }
