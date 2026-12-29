@@ -141,3 +141,17 @@ void f_20088bb6(void) {   /* Frustum::isVisible(const AxisAlignedBox &, FrustumP
   if (pl >= 0 && out) wr32(out, (uint32_t)pl);
   done(r);
 }
+
+/* CGenericModel::unloadModel(): the hero and the pet shown in the corner of the screen are built in small scenes of their own, but
+   the game asks its main scene to delete them, which doesn't know them and does nothing: their entity and skeleton stayed in
+   memory after every load. By now the game has taken them out of their scene and forgotten them, so the scene they really
+   belong to deletes them here (TL_KEEPMODELS=1: as the original does). */
+void orig_f_3001a2(void);
+void f_3001a2(void) {
+  static int keep = -1; if (keep < 0) keep = getenv("TL_KEEPMODELS") != NULL;
+  uint32_t m = ARG(0), node = rd32(m + 0x44), first = rd32(m + 0x180), e = first ? first : rd32(m + 0x40);
+  uint32_t own = e ? rd32(e + 0x10) : 0, asked = node ? rd32(node + 8) : 0;      /* MovableObject's scene; the one the game asks */
+  orig_f_3001a2();
+  if (keep || !own || !asked || own == asked) return;
+  uint32_t a[2] = {own, e}; bridge_call_game(rd32(rd32(own) + 0x144), 2, a);      /* SceneManager::destroyMovableObject */
+}
