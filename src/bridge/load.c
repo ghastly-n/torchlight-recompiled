@@ -94,3 +94,17 @@ void f_3a82f2(void) {
   }
   sort(n, &q, t, vec); RET(0); set_ESP(ESP() + 4);
 }
+
+/* CDescriptor::LinkProperty(from, to): when `from` is set on an object, `to` is set again too. The game links its properties
+   every time it sets up a scene, but the properties live as long as the game does, so each load added the same links once more
+   and every later load repeated the work for each of them. A link that is already there is not added again
+   (TL_KEEPLINKS=1: as the original does). */
+void orig_f_92dd28(void);
+void f_92dd28(void) {
+  static int keep = -1; if (keep < 0) keep = getenv("TL_KEEPLINKS") != NULL;
+  uint32_t a[2] = {ARG(0), ARG(1)}, b[2] = {ARG(0), ARG(2)}, from, to;
+  bridge_call_game(0x92dccc, 2, a); memcpy(&from, CPU, 4); bridge_call_game(0x92dccc, 2, b); memcpy(&to, CPU, 4);
+  if (from && to) for (uint32_t i = 0, l = rd32(from + 0x38), n = rd32(from + 0x3c); i < n; i++) if (rd32(l + 4 * i) == to) {
+    if (keep) break; RET(0); set_ESP(ESP() + 4); return; }
+  orig_f_92dd28();
+}
